@@ -43,9 +43,8 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // ヘッダ（ロゴ・ナビ・ログアウト）は認証済みのときだけ出す。未認証で見えるのは /login だけなので、
-  // ログイン画面にアプリの chrome が透けるのを防ぐ（YAT-34）。proxy が /login 以外を未認証で弾くため、
-  // 実質「/login では非表示・それ以外では表示」になる。
+  // ヘッダ（ロゴ・ナビ・ログアウト）は認証済みのときだけ出す。proxy が未認証で通すページは /login と
+  // 配信のリンクから開くページ 2 つ（/digest/judge・/digest/quiz）だけで、そこにアプリの chrome が透けるのを防ぐ（YAT-34）。
   const session = await getSession();
 
   return (
