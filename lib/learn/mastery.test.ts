@@ -3,12 +3,14 @@ import {
   nextMastery,
   scoreQuestion,
   buildCategoryMastery,
+  recordQuizAttempt,
 } from "@/lib/learn/mastery";
+import { createRecorder, isFrom } from "@/lib/llm/supabase-recorder.testkit";
 import { tagLabel } from "@/lib/tags/vocabulary";
 import type { QuizDifficulty, QuizQuestion } from "@/lib/types";
 
 // YAT-53: mastery の pure ロジック（EWMA 更新式・出題スコア・弱点マップ集計）のユニットテスト。
-// DB 依存の recordQuizAttempt / selectSessionQuestions / markConceptsServed は対象外（純ロジックのみ）。
+// DB 依存の関数は recordQuizAttempt の失敗経路だけをスタブで見る。
 
 const MS_PER_DAY = 86_400_000;
 const NOW = Date.parse("2026-07-16T00:00:00Z");
@@ -248,5 +250,40 @@ describe("buildCategoryMastery", () => {
       "tech/ai",
       "tech/security",
     ]);
+  });
+});
+
+// ── recordQuizAttempt ────────────────────────────────────
+
+describe("recordQuizAttempt", () => {
+  const params = {
+    questionId: "q1",
+    conceptKey: "c",
+    conceptLabel: "C",
+    category: "tech/ai",
+    difficulty: "medium",
+    isCorrect: true,
+    chosenIndex: 0,
+  } as const;
+
+  it("現在の mastery を読めなければ throw し、topic_mastery を書かない", async () => {
+    const db = createRecorder((c) =>
+      isFrom(c, "topic_mastery", "select") ? { error: { message: "read down" } } : undefined,
+    );
+    await expect(recordQuizAttempt(db.client, params)).rejects.toMatchObject({
+      message: "read down",
+    });
+    expect(db.calls.some((c) => isFrom(c, "topic_mastery", "upsert"))).toBe(false);
+  });
+
+  it("topic_mastery の書き込みに失敗したら throw する", async () => {
+    const db = createRecorder((c) => {
+      if (isFrom(c, "topic_mastery", "select")) return { data: { mastery: 0.5, attempts: 2 } };
+      if (isFrom(c, "topic_mastery", "upsert")) return { error: { message: "write down" } };
+      return undefined;
+    });
+    await expect(recordQuizAttempt(db.client, params)).rejects.toMatchObject({
+      message: "write down",
+    });
   });
 });
