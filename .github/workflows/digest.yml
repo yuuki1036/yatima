@@ -1,0 +1,54 @@
+name: digest
+
+# 朝の配信（YAT-87）。TODAY デッキの上位 5 件とクイズ 1 問をメールで届ける。
+# 06:40 JST が本番、07:40 JST は予備。予備の回は、本番の回が送れていれば何もせずに終わり、
+# 送れたか分からないまま終わっていれば同じ冪等キーで再送する（lib/digest/run.ts）。
+# 06:40 は毎時 17 分の ingest（06:17 JST）の後で、0 分の混雑も避ける。
+on:
+  schedule:
+    - cron: "40 21 * * *" # 06:40 JST
+    - cron: "40 22 * * *" # 07:40 JST（予備）
+  workflow_dispatch: {} # Actions タブから手動実行
+
+# 直列化する。送信記録の claim が残っていれば前回が途中で終わったと決めてよいのは、
+# 同時に走らないから（lib/digest/run.ts の冒頭）。
+concurrency:
+  group: digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    # 失敗時に Issue を立てるため（下の alert-on-failure）。既定の read-only では作れない。
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run digest
+        # job の timeout 超過は cancel 扱いで if: failure() を素通りするので、
+        # ステップ側に timeout を置いて failure に倒す（ingest.yml と同じ理由）。
+        timeout-minutes: 5
+        env:
+          # GitHub リポジトリの Settings > Secrets and variables > Actions に登録する
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DIGEST_EMAIL_TO: ${{ secrets.DIGEST_EMAIL_TO }}
+          # 判定リンク・回答リンクの署名鍵。Vercel の Production にも同じ値を置く（ページ側で検証する）
+          DIGEST_LINK_SECRET: ${{ secrets.DIGEST_LINK_SECRET }}
+          # リンクの起点（本番の URL）。秘密ではないので Variables に置く
+          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+
+      - name: 失敗を Issue にする
+        if: failure()
+        uses: ./.github/actions/alert-on-failure
+        with:
+          job: digest
+          token: ${{ secrets.GITHUB_TOKEN }}

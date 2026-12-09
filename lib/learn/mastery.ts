@@ -69,32 +69,35 @@ export type RecordAttemptParams = {
 };
 
 // 回答を quiz_attempts へ記録し、topic_mastery を EWMA で更新する。
-// 失敗は握り潰さず throw する（呼び出し側の Server Action が fire-and-forget で warn する）。
+// 失敗は握り潰さず throw する（呼び出し側の answerQuizQuestion と配信の回答リンクが受け止める）。
 export async function recordQuizAttempt(
   supabase: SupabaseClient,
   p: RecordAttemptParams,
 ): Promise<void> {
-  await supabase.from("quiz_attempts").insert({
+  const { error: insErr } = await supabase.from("quiz_attempts").insert({
     question_id: p.questionId,
     concept_key: p.conceptKey,
     difficulty: p.difficulty,
     is_correct: p.isCorrect,
     chosen_index: p.chosenIndex,
   });
+  if (insErr) throw insErr;
 
   // 現在の mastery を読んで EWMA を進める（単一ユーザーなので read-modify-write で十分）。
   // 行なし / attempts=0 は事前値 MASTERY_PRIOR をシードにする（YAT-27 の素正答率もそのまま prev）。
-  const { data: cur } = await supabase
+  const { data: cur, error: curErr } = await supabase
     .from("topic_mastery")
     .select("mastery, attempts")
     .eq("concept_key", p.conceptKey)
     .maybeSingle();
+  // 読めないまま進むと attempts=0 扱いで EWMA を事前値から計算し直し、mastery を巻き戻してしまう。
+  if (curErr) throw curErr;
 
   const prevAttempts = cur?.attempts ?? 0;
   const prev = prevAttempts === 0 ? MASTERY_PRIOR : (cur?.mastery ?? MASTERY_PRIOR);
   const mastery = nextMastery(prev, p.difficulty, p.isCorrect);
 
-  await supabase.from("topic_mastery").upsert(
+  const { error: upErr } = await supabase.from("topic_mastery").upsert(
     {
       concept_key: p.conceptKey,
       concept_label: p.conceptLabel,
@@ -105,6 +108,7 @@ export async function recordQuizAttempt(
     },
     { onConflict: "concept_key" },
   );
+  if (upErr) throw upErr;
 }
 
 // ── 出題選定 ─────────────────────────────────────────────

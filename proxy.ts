@@ -2,11 +2,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifyToken } from "@/lib/auth/session";
 
 // Next.js 16 で middleware は proxy に改称（機能は同じ）。
-// 自分専用アプリの認証ゲート（ログインは Google OAuth）: /login と静的アセット以外の全ルートをゲートする。
-// Cookie の JWT 検証のみの楽観チェック（DB アクセスなし）。本筋の遮断は各 Server Action の
-// requireSession も担う二段防御（公式: proxy だけを防御線にするな）。
+// 自分専用アプリの認証ゲート（ログインは Google OAuth）: /login・/login/*・配信のページ 2 つと静的アセット
+// 以外の全ルートをゲートする。Cookie の JWT 検証のみの楽観チェック（DB アクセスなし）。
+// Server Action は使われたページへの POST として届くので、素通しの path ではここを認証なしで抜ける。
+// そのため各 Server Action が自前で認証（requireSession）かリンクのトークン検証をする
+// （公式: proxy だけを防御線にするな。app/server-actions-auth.test.ts が確かめる）。
 
 const LOGIN_PATH = "/login";
+// 前方一致にしない。app/digest/ に後からページを足しても、黙って未認証で開けるページにならないように。
+const DIGEST_PATHS = new Set(["/digest/judge", "/digest/quiz"]);
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -24,6 +28,12 @@ export async function proxy(req: NextRequest) {
   // /login/* は Google OAuth の開始・コールバック経路（未認証で通す。YAT-34）。
   // 認証成立はコールバックが担うので、ここでは素通しする。
   if (pathname.startsWith(`${LOGIN_PATH}/`)) {
+    return NextResponse.next();
+  }
+
+  // 朝の配信のメールのリンクから開くページ（未認証で通す）。
+  // 認証の代わりに署名付きトークンを、ページと Server Action の両方で検証する（lib/digest/respond.ts）。
+  if (DIGEST_PATHS.has(pathname)) {
     return NextResponse.next();
   }
 
