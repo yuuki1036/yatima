@@ -189,7 +189,7 @@ async function loadAllAttempts(supabase: SupabaseClient): Promise<AttemptRow[]> 
 }
 
 // 元帳を畳んで concept ごとの mastery を出す。初回のみ prior を使う規則は
-// recordQuizAttempt（mastery.ts:93-94）の「attempts===0 なら prior」と等価。
+// mastery.ts の recordQuizAttempt の「attempts===0 なら MASTERY_PRIOR から始める」処理と等価。
 function replay(attempts: AttemptRow[], p: MasteryParams): Map<string, { mastery: number; n: number }> {
   const acc = new Map<string, { mastery: number; n: number }>();
   for (const a of attempts) {
